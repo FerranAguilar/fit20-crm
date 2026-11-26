@@ -184,10 +184,12 @@ legend{font-size:13px;font-weight:750;text-transform:uppercase;letter-spacing:.0
   .sheet{border-radius:22px;max-height:calc(100dvh - 48px)}
   .sheet.narrow{max-width:520px}
 }
-.sheet-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);background:var(--surface)}
+/* El formulario (si lo hay) debe pasar la altura limitada a .sheet-body para que haga scroll */
+.sheet>form{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
+.sheet-head{flex:none;display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);background:var(--surface)}
 .sheet-head h2{flex:1;text-align:center;font-size:18px}
 .sheet-head .btn{min-width:104px}
-.sheet-body{overflow:auto;-webkit-overflow-scrolling:touch;padding:18px 18px calc(24px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:16px;overscroll-behavior:contain}
+.sheet-body{flex:1 1 auto;min-height:0;overflow-y:auto;touch-action:pan-y;-webkit-overflow-scrolling:touch;padding:18px 18px calc(24px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:16px;overscroll-behavior:contain}
 @keyframes fade{from{opacity:0}}
 @keyframes up{from{transform:translateY(40px);opacity:0}}
 
