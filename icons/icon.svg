@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#0b7a61"/>
+  <circle cx="256" cy="256" r="178" fill="none" stroke="#ffffff" stroke-opacity=".18" stroke-width="22"/>
+  <text x="256" y="292" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="800" font-size="150" fill="#ffffff" letter-spacing="-4">fit20</text>
+  <text x="256" y="372" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="700" font-size="44" fill="#ffffff" fill-opacity=".85" letter-spacing="6">PLAZA MOLINA</text>
+</svg>
