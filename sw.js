@@ -1,5 +1,5 @@
 // Service worker: permite usar la app sin conexión. Sube VERSION al publicar cambios.
-const VERSION = 'fit20crm-v1';
+const VERSION = 'fit20crm-v2';
 const ASSETS = ['./', './index.html', './app.js', './styles.css', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 

@@ -84,7 +84,31 @@ function pctDesc(c, mk) {
   if (d.tipo === 'indefinido' || i === 0) return num(d.pct);
   return i <= (d.meses || 0) ? num(d.pct) : 0;
 }
-const cuota = (c, mk) => round2(precioPlan(c.plan) * (1 - pctDesc(c, mk) / 100));
+const esGratis = (c, mk) => (c.mesesGratis || []).some(g => g.mes === mk);
+const cuota = (c, mk) => esGratis(c, mk) ? 0 : round2(precioPlan(c.plan) * (1 - pctDesc(c, mk) / 100));
+
+/* ---------------- Programa de referidos ----------------
+   Cuando un cliente referido cumple 3 meses desde el alta (y sigue activo),
+   su referente gana una cuota mensual gratis. */
+function sumarMeses(s, n) {
+  const [y, m, d] = s.split('-').map(Number);
+  const t = new Date(y, m - 1 + n, 1);
+  return ymd(new Date(t.getFullYear(), t.getMonth(), Math.min(d, daysIn(t.getFullYear(), t.getMonth() + 1))));
+}
+const fechaTresMeses = c => sumarMeses(c.fechaAlta, 3);
+const referenteDe = c => c.referido && c.referido.referenteId ? S.clientes.find(x => x.id === c.referido.referenteId) : null;
+const nombreReferente = c => { const r = referenteDe(c); return r ? nombreCompleto(r) : (c.referido?.referenteNombre || ''); };
+/* espera · listo · aplicado · descartado · nocumple */
+function estadoReferido(c) {
+  const r = c.referido;
+  if (!r || !r.aplica) return null;
+  if (r.estado === 'aplicado' || r.estado === 'descartado') return r.estado;
+  const f = fechaTresMeses(c);
+  if (c.estado === 'baja' && c.fechaBaja && c.fechaBaja < f) return 'nocumple';
+  return today() >= f ? 'listo' : 'espera';
+}
+const referidosListos = () => S.clientes.filter(c => estadoReferido(c) === 'listo').sort((a, b) => a.fechaAlta.localeCompare(b.fechaAlta));
+const referidosEnCurso = () => S.clientes.filter(c => estadoReferido(c) === 'espera').sort((a, b) => a.fechaAlta.localeCompare(b.fechaAlta));
 
 function prorrateo(c) {
   const [y, m, d] = c.fechaAlta.split('-').map(Number);
@@ -173,6 +197,10 @@ function render() {
   const tb = $('#tabbar [data-v="tpv"]');
   tb.querySelector('.dot')?.remove();
   if (pend) tb.insertAdjacentHTML('afterbegin', `<span class="dot">${pend}</span>`);
+  const nRef = referidosListos().length;
+  const tc = $('#tabbar [data-v="clientes"]');
+  tc.querySelector('.dot')?.remove();
+  if (nRef) tc.insertAdjacentHTML('afterbegin', `<span class="dot">${nRef}</span>`);
 }
 
 /* =====================================================================
@@ -194,7 +222,7 @@ function vClientes() {
   }
 
   const chip = (k, v, l) => `<button class="chip ${ui[k] === v ? 'on' : ''}" data-action="filtro" data-k="${k}" data-v="${v}">${l}</button>`;
-  return `${aviso}
+  return `${aviso}${tarjetaReferidos()}
   <section class="stats">
     <div class="stat"><div class="k">Clientes activos</div><div class="v num">${act.length}</div><div class="s">${porPlan}</div></div>
     <div class="stat"><div class="k">Domiciliados</div><div class="v num">${dom.length}</div><div class="s">${eur(prev(dom))} previstos en ${mesNombre(next).toLowerCase()}</div></div>
@@ -208,6 +236,30 @@ function vClientes() {
     <div class="chips">${chip('fPago', 'todos', 'Cualquier pago')}${chip('fPago', 'domiciliacion', 'Domiciliación')}${chip('fPago', 'tarjeta', 'Tarjeta')}</div>
   </div>
   <div id="lista">${listaClientes()}</div>`;
+}
+
+function tarjetaReferidos() {
+  const listos = referidosListos(), curso = referidosEnCurso();
+  if (!listos.length && !curso.length) return '';
+  const filas = listos.map(c => {
+    const ref = referenteDe(c);
+    return `<div class="item">
+      <div class="main">
+        <div class="name">${esc(nombreReferente(c))} gana un mes gratis</div>
+        <div class="sub">Su referido ${esc(nombreCompleto(c))} cumplió 3 meses el ${fFecha(fechaTresMeses(c))}${ref ? '' : ' · no está registrado como cliente'}</div>
+      </div>
+      <div class="end row-flex" style="gap:8px">
+        <button class="btn sm primary" data-action="ref-aplicar" data-id="${c.id}">${ref ? 'Aplicar mes gratis' : 'Marcar entregado'}</button>
+        <button class="btn sm" data-action="ref-descartar" data-id="${c.id}">Descartar</button>
+      </div>
+    </div>`;
+  }).join('');
+  const prox = curso[0];
+  return `<div class="card stack" style="margin-bottom:16px;${listos.length ? 'border:2px solid var(--accent)' : ''}">
+    <div class="row-flex"><h3 style="flex:1">🎁 Programa de referidos${listos.length ? ` · ${listos.length} mes${listos.length === 1 ? '' : 'es'} gratis por aplicar` : ''}</h3>
+      ${curso.length ? `<span class="small muted">${curso.length} en curso · próximo: ${esc(nombreReferente(prox))} el ${fFecha(fechaTresMeses(prox))}</span>` : ''}</div>
+    ${filas ? `<div class="list">${filas}</div>` : ''}
+  </div>`;
 }
 
 function listaClientes() {
@@ -235,6 +287,8 @@ function listaClientes() {
           <span class="badge ${c.plan}">${c.plan}</span>
           <span class="badge">${c.pago === 'tarjeta' ? 'Tarjeta' : 'Domiciliación'}</span>
           ${d ? `<span class="badge accent">${d}</span>` : ''}
+          ${esGratis(c, next) ? `<span class="badge ok">Mes gratis ${mesCorto(next)}</span>` : ''}
+          ${c.referido?.aplica ? `<span class="badge">Referido por ${esc(nombreReferente(c))}</span>` : ''}
           ${baja ? `<span class="badge danger">Baja ${c.fechaBaja ? fFecha(c.fechaBaja) : ''}</span>` : ''}
           ${c.pago === 'domiciliacion' && !ibanOk(c.iban) ? '<span class="badge warn">IBAN no válido</span>' : ''}
         </div>
@@ -292,6 +346,8 @@ function openCliente(id) {
         </div>
       </fieldset></div>
 
+      ${seccionReferido(c, isNew)}
+
       <div class="card"><fieldset><legend>Descuento</legend>
         ${seg('descTipo', [['ninguno', 'Sin descuento'], ['meses', 'Durante X meses'], ['indefinido', 'Indefinido']], c.descuento?.tipo || 'ninguno')}
         <div class="grid" data-show="desc">
@@ -344,6 +400,32 @@ function openCliente(id) {
   refreshForm();
 }
 
+function seccionReferido(c, isNew) {
+  const ref = c.referido || {};
+  const otros = S.clientes.filter(x => x.id !== c.id).sort(byName);
+  const selOtro = ref.aplica && !ref.referenteId && ref.referenteNombre;
+  const opts = otros.map(x => `<option value="${x.id}" ${x.id === ref.referenteId ? 'selected' : ''}>${esc(nombreCompleto(x))}${activoHoy(x) ? '' : ' (baja)'}</option>`).join('');
+  const est = estadoReferido(c);
+  const bloqueado = est === 'aplicado';
+  // Lo que este cliente ha conseguido como referente
+  const referidos = isNew ? [] : S.clientes.filter(x => x.referido?.aplica && x.referido.referenteId === c.id);
+  const txtEst = { espera: 'en curso', listo: 'mes gratis pendiente de aplicar', aplicado: 'mes gratis aplicado', descartado: 'descartado', nocumple: 'se dio de baja antes de 3 meses' };
+  const gratis = (c.mesesGratis || []).slice().sort((a, b) => a.mes.localeCompare(b.mes));
+  return `<div class="card"><fieldset><legend>Programa de referidos</legend>
+    ${bloqueado ? `<div class="banner info" style="margin:0">Referido por <b>${esc(nombreReferente(c))}</b> · mes gratis ${ref.mesAplicado ? 'aplicado en ' + mesNombre(ref.mesAplicado).toLowerCase() : 'entregado'}.</div>
+      <input type="hidden" name="refLock" value="1">`
+    : `${sw('refAplica', ref.aplica, 'Viene referido por otra persona')}
+    <div data-show="ref" class="stack">
+      <label class="field"><span>¿Quién lo ha referido?</span>
+        <select name="refId"><option value="">— Elige un cliente —</option>${opts}<option value="__otro" ${selOtro ? 'selected' : ''}>Otra persona (no está en la lista)</option></select></label>
+      <label class="field" data-show="refOtro"><span>Nombre del referente</span><input name="refNombre" value="${esc(selOtro ? ref.referenteNombre : '')}" autocapitalize="words" autocomplete="off"></label>
+      <div class="hint" id="refMsg"></div>
+    </div>`}
+    ${referidos.length ? `<div class="summary"><div class="small muted" style="margin-bottom:4px">Ha referido a</div>${referidos.map(x => `<div class="line"><span>${esc(nombreCompleto(x))} · alta ${fFecha(x.fechaAlta)}</span><span class="small">${txtEst[estadoReferido(x)]}</span></div>`).join('')}</div>` : ''}
+    ${gratis.length ? `<div class="summary"><div class="small muted" style="margin-bottom:4px">Meses gratis ganados</div>${gratis.map(g => `<div class="line"><span>${mesNombre(g.mes)} <span class="small muted">· ${esc(g.motivo || '')}</span></span><button type="button" class="btn sm danger" data-action="gratis-quitar" data-id="${c.id}" data-v="${g.mes}">Quitar</button></div>`).join('')}</div>` : ''}
+  </fieldset></div>`;
+}
+
 function readForm(f) {
   const fd = new FormData(f);
   const g = k => (fd.get(k) ?? '').toString().trim();
@@ -356,7 +438,13 @@ function readForm(f) {
     iban: ibanClean(pais + g('ibanResto')), titular: g('titular'),
     mandatoId: g('mandatoId').toUpperCase(), mandatoFecha: g('mandatoFecha'),
     descuento: { tipo: g('descTipo') || 'ninguno', pct: g('descPct') === '' ? '' : round2(num(g('descPct'))), meses: parseInt(g('descMeses'), 10) || 0 },
-    estado: g('estado') || 'activo', fechaBaja: g('fechaBaja'), notas: g('notas')
+    estado: g('estado') || 'activo', fechaBaja: g('fechaBaja'), notas: g('notas'),
+    referido: g('refLock') ? null : {
+      aplica: fd.get('refAplica') === 'on',
+      referenteId: g('refId') === '__otro' ? '' : g('refId'),
+      referenteNombre: g('refId') === '__otro' ? g('refNombre') : ''
+    },
+    _refOtro: g('refId') === '__otro'
   };
 }
 
@@ -369,6 +457,14 @@ function refreshForm() {
   show('descMeses', d.descuento.tipo === 'meses');
   show('dom', d.pago === 'domiciliacion');
   show('baja', d.estado === 'baja');
+  if (d.referido) {
+    show('ref', d.referido.aplica);
+    show('refOtro', d._refOtro);
+    const nom = d.referido.referenteId ? nombreCompleto(S.clientes.find(x => x.id === d.referido.referenteId)) : d.referido.referenteNombre;
+    const rm = $('#refMsg');
+    if (rm) rm.textContent = d.referido.aplica && nom
+      ? `El ${fFecha(sumarMeses(d.fechaAlta, 3))} (3 meses desde el alta) aparecerá un aviso para dar un mes gratis a ${nom}.` : '';
+  }
 
   // IBAN
   const pais = ibanClean(f.ibanPais.value).slice(0, 2);
@@ -396,7 +492,8 @@ function refreshForm() {
     `<div class="line total"><span>Primer cobro por TPV</span><span class="num">${eur(p.totalCobro)}</span></div>`
   ];
   const meses = [0, 1, 2, 3].map(i => addM(sig, i));
-  const cuotas = meses.map(mk => `<div class="line"><span>${mesNombre(mk)}${pctDesc(d, mk) ? ` <span class="badge accent">−${pctDesc(d, mk)}%</span>` : ''}</span><span class="num">${eur(cuota(d, mk))}</span></div>`).join('');
+  d.mesesGratis = f.dataset.id ? (S.clientes.find(x => x.id === f.dataset.id)?.mesesGratis || []) : [];
+  const cuotas = meses.map(mk => `<div class="line"><span>${mesNombre(mk)}${esGratis(d, mk) ? ' <span class="badge ok">Gratis</span>' : ''}${pctDesc(d, mk) ? ` <span class="badge accent">−${pctDesc(d, mk)}%</span>` : ''}</span><span class="num">${eur(cuota(d, mk))}</span></div>`).join('');
   $('#resumen').innerHTML = `<div class="summary">${lines.join('')}</div>
     <div class="summary" style="margin-top:10px"><div class="small muted" style="margin-bottom:4px">Próximas cuotas (${d.pago === 'tarjeta' ? 'TPV' : 'remesa SEPA'})</div>${cuotas}</div>`;
 }
@@ -418,7 +515,13 @@ function guardarCliente(f) {
     if (!ibanOk(d.iban)) errs.push('un IBAN válido');
     if (!d.titular) d.titular = `${d.nombre} ${d.apellidos}`.trim();
   }
+  if (d.referido && d.referido.aplica && !d.referido.referenteId && !d.referido.referenteNombre) errs.push('quién lo ha referido');
   if (errs.length) { alert('Falta indicar ' + errs.join(', ') + '.'); return; }
+  delete d._refOtro; delete d.mesesGratis;
+  const prevRef = id ? S.clientes.find(x => x.id === id).referido : null;
+  if (!d.referido) delete d.referido; // referido ya aplicado: no se toca
+  else if (!d.referido.aplica) d.referido = { aplica: false };
+  else d.referido = { ...d.referido, estado: prevRef?.aplica ? (prevRef.estado || 'pendiente') : 'pendiente' };
   if (d.descuento.tipo === 'ninguno') d.descuento.pct = '';
   if (d.estado !== 'baja') d.fechaBaja = '';
   if (!d.mandatoFecha) d.mandatoFecha = d.fechaAlta;
@@ -518,6 +621,7 @@ function vRemesa() {
         <div class="row-flex" style="gap:6px;margin-top:4px">
           <span class="badge ${c.plan}">${c.plan} ${eur(precioPlan(c.plan))}</span>
           ${d ? `<span class="badge accent">−${d}%</span>` : ''}
+          ${esGratis(c, mk) ? '<span class="badge ok">Mes gratis (referido)</span>' : ''}
           ${!iok ? '<span class="badge danger">IBAN no válido</span>' : ''}
           ${inc ? `<span class="badge warn">Ya en remesa del ${fFecha(inc.creado.slice(0, 10))}</span>` : ''}
           ${c.estado === 'baja' ? `<span class="badge danger">Baja ${fFecha(c.fechaBaja)}</span>` : ''}
@@ -721,13 +825,66 @@ function toggleDevuelto(rid, k) {
   save(); remesaDetalle(rid); render();
 }
 
+/* ---------------- Aplicar mes gratis por referido ---------------- */
+function yaCobrado(r, mk) {
+  if (r.pago === 'domiciliacion') return !!yaIncluido(r.id, mk);
+  return S.tpv.some(t => t.clientId === r.id && t.tipo === 'cuota' && t.mes === mk && t.estado === 'cobrado');
+}
+function dialogoReferido(id) {
+  const c = S.clientes.find(x => x.id === id);
+  const r = referenteDe(c);
+  if (!r) {
+    openModal(`
+      <div class="sheet-head"><button class="btn ghost" data-action="cerrar">Cancelar</button><h2>Mes gratis</h2><span style="min-width:104px"></span></div>
+      <div class="sheet-body">
+        <p style="margin:0"><b>${esc(nombreReferente(c))}</b> no está registrado como cliente, así que no hay cuota que descontar automáticamente.</p>
+        <p class="muted" style="margin:0">Marca el mes gratis como entregado cuando se lo hayas comunicado o compensado.</p>
+        <button class="btn primary" data-action="ref-confirmar" data-id="${c.id}">Marcar como entregado</button>
+      </div>`, 'narrow');
+    return;
+  }
+  const base = mkOf(today());
+  const meses = [0, 1, 2, 3, 4, 5].map(i => addM(base, i)).filter(mk => activoEn(r, mk) || mk === base);
+  const libre = meses.find(mk => mk > base && activoEn(r, mk) && !esGratis(r, mk) && !yaCobrado(r, mk)) || meses.find(mk => !esGratis(r, mk)) || meses[0];
+  const opts = meses.map(mk => {
+    const sub = esGratis(r, mk) ? 'ya es gratis' : yaCobrado(r, mk) ? 'ya cobrado' : !activoEn(r, mk) ? 'sin cuota' : eur(cuota(r, mk));
+    return [mk, cap(mesCorto(mk).replace('.', '')), sub];
+  });
+  openModal(`
+    <div class="sheet-head"><button class="btn ghost" data-action="cerrar">Cancelar</button><h2>Mes gratis</h2><span style="min-width:104px"></span></div>
+    <div class="sheet-body">
+      <p style="margin:0"><b>${esc(nombreCompleto(r))}</b> (${r.plan}, ${r.pago === 'tarjeta' ? 'tarjeta' : 'domiciliación'}) ha ganado un mes gratis porque <b>${esc(nombreCompleto(c))}</b> ha cumplido 3 meses como cliente.</p>
+      <div class="field"><span>¿Qué cuota no se le cobra?</span><div id="ref-mes">${seg('refMes', opts, libre)}</div></div>
+      <div class="hint small muted">Esa cuota pasará a 0 €: no entrará en la remesa SEPA ni en las cuotas de TPV de ese mes.</div>
+      <button class="btn primary" data-action="ref-confirmar" data-id="${c.id}">Aplicar mes gratis</button>
+    </div>`, 'narrow');
+}
+function confirmarReferido(id) {
+  const c = S.clientes.find(x => x.id === id);
+  const r = referenteDe(c);
+  if (r) {
+    const mk = ($('#ref-mes input:checked') || {}).value;
+    if (!mk) return;
+    if (esGratis(r, mk)) { alert('Ese mes ya es gratis para este cliente. Elige otro.'); return; }
+    if (yaCobrado(r, mk) && !confirm(`La cuota de ${mesNombre(mk).toLowerCase()} de ${nombreCompleto(r)} ya está cobrada o incluida en una remesa. ¿Aplicarlo igualmente? (tendrás que devolverle el importe)`)) return;
+    r.mesesGratis = [...(r.mesesGratis || []), { mes: mk, refId: c.id, motivo: `Referido: ${nombreCompleto(c)}`, fecha: today() }];
+    S.tpv = S.tpv.filter(t => !(t.clientId === r.id && t.tipo === 'cuota' && t.mes === mk && t.estado === 'pendiente'));
+    c.referido.mesAplicado = mk;
+    if (ui.rs && ui.rs.mk === mk) initRemesa(mk);
+    toast(`Mes gratis aplicado a ${nombreCompleto(r)} en ${mesNombre(mk).toLowerCase()}`);
+  } else toast('Mes gratis marcado como entregado');
+  c.referido.estado = 'aplicado';
+  c.referido.fechaAplicado = today();
+  save(); closeModal(); render();
+}
+
 /* =====================================================================
    COBROS TPV
    ===================================================================== */
 const tipoTPV = { alta: 'Alta', cuota: 'Cuota', devolucion: 'Devolución', otro: 'Otro' };
 
 function tarjetaSinCuota(mk) {
-  return S.clientes.filter(c => c.pago === 'tarjeta' && activoEn(c, mk) && !S.tpv.some(t => t.clientId === c.id && t.tipo === 'cuota' && t.mes === mk));
+  return S.clientes.filter(c => c.pago === 'tarjeta' && activoEn(c, mk) && cuota(c, mk) > 0 && !S.tpv.some(t => t.clientId === c.id && t.tipo === 'cuota' && t.mes === mk));
 }
 
 function vTPV() {
@@ -901,10 +1058,10 @@ async function exportar() {
   if (ok !== false) { S.ultimaCopia = new Date().toISOString(); save(); render(); toast('Copia de seguridad exportada'); }
 }
 function exportarCSV() {
-  const cols = ['Nº', 'Nombre', 'Apellidos', 'Teléfono', 'Email', 'Fecha alta', 'Plan', 'Cuota base', 'Método pago', 'Titular', 'IBAN', 'Mandato', 'Descuento %', 'Tipo descuento', 'Meses descuento', 'Estado', 'Fecha baja', 'Notas'];
+  const cols = ['Nº', 'Nombre', 'Apellidos', 'Teléfono', 'Email', 'Fecha alta', 'Plan', 'Cuota base', 'Método pago', 'Titular', 'IBAN', 'Mandato', 'Descuento %', 'Tipo descuento', 'Meses descuento', 'Estado', 'Fecha baja', 'Referido por', 'Meses gratis', 'Notas'];
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const rows = S.clientes.slice().sort(byName).map(c => [c.num, c.nombre, c.apellidos, c.telefono, c.email, c.fechaAlta, c.plan, dec(precioPlan(c.plan)),
-    c.pago, c.titular, ibanFmt(c.iban), c.mandatoId, c.descuento?.pct, c.descuento?.tipo, c.descuento?.tipo === 'meses' ? c.descuento.meses : '', c.estado, c.fechaBaja, c.notas].map(q).join(';'));
+    c.pago, c.titular, ibanFmt(c.iban), c.mandatoId, c.descuento?.pct, c.descuento?.tipo, c.descuento?.tipo === 'meses' ? c.descuento.meses : '', c.estado, c.fechaBaja, c.referido?.aplica ? nombreReferente(c) : '', (c.mesesGratis || []).map(g => g.mes).join(' '), c.notas].map(q).join(';'));
   entregarArchivo(`clientes-fit20-${today()}.csv`, '﻿' + [cols.map(q).join(';'), ...rows].join('\r\n'), 'text/csv');
 }
 function importar(file) {
@@ -975,6 +1132,23 @@ document.addEventListener('click', e => {
       save(); ui.tpvFiltro = 'pendientes'; render(); toast(l.length === 1 ? '1 cuota añadida como pendiente' : `${l.length} cuotas añadidas como pendientes`); break;
     }
     case 'tpv-manual': tpvManual(); break;
+    case 'ref-aplicar': dialogoReferido(id); break;
+    case 'ref-confirmar': confirmarReferido(id); break;
+    case 'ref-descartar': {
+      const c = S.clientes.find(x => x.id === id);
+      if (!confirm(`¿Descartar el mes gratis de ${nombreReferente(c)} por el referido ${nombreCompleto(c)}?`)) return;
+      c.referido.estado = 'descartado'; save(); render(); break;
+    }
+    case 'gratis-quitar': {
+      const r = S.clientes.find(x => x.id === id); const mes = el.dataset.v;
+      const g = (r.mesesGratis || []).find(x => x.mes === mes);
+      if (!confirm(`¿Quitar el mes gratis de ${mesNombre(mes).toLowerCase()}? El aviso del referido volverá a aparecer.`)) return;
+      r.mesesGratis = r.mesesGratis.filter(x => x.mes !== mes);
+      const c = g && S.clientes.find(x => x.id === g.refId);
+      if (c && c.referido) { c.referido.estado = 'pendiente'; delete c.referido.mesAplicado; }
+      if (ui.rs && ui.rs.mk === mes) initRemesa(mes);
+      save(); openCliente(id); render(); break;
+    }
     case 'exportar': exportar(); break;
     case 'importar': $('#import-file').click(); break;
     case 'csv': exportarCSV(); break;
@@ -1037,6 +1211,7 @@ document.addEventListener('keydown', e => {
 
 /* ---------------- Arranque ---------------- */
 render();
+if (referidosListos().length) setTimeout(() => toast(`🎁 Tienes ${referidosListos().length} mes(es) gratis por referidos pendientes de aplicar`), 600);
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
